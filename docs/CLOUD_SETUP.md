@@ -21,21 +21,21 @@ D1-база `threads-digest` уже создана, её ID прописан в 
 не нужно: таблицы Worker создаст сам при первом запуске.
 
 ## Шаг 2. Убедиться, что автодеплой прошёл
-**Workers & Pages → threads-digest → Deployments**: последний деплой зелёный.
+**Workers & Pages → threads-scr → Deployments**: последний деплой зелёный.
 - Деплой берётся из той ветки GitHub, которая указана в **Settings → Builds**
   (обычно `main`). Изменения из рабочей ветки попадут на Cloudflare после слияния в неё.
-- Имя Worker'а в дашборде должно совпадать с `name = "threads-digest"` в `wrangler.toml`.
+- Worker в дашборде называется `threads-scr` (адрес `https://threads-scr.tgmg.workers.dev`).
 
 Если деплой красный, открой его лог. Почти всегда причина в том, что не создан бакет
 или очередь из шага 1.
 
 ## Шаг 3. Адрес Worker'а
-**Workers & Pages → threads-digest → Settings → Domains & Routes**: включи `workers.dev`
-и скопируй адрес вида `https://threads-digest.<subdomain>.workers.dev`.
+**Workers & Pages → threads-scr → Settings → Domains & Routes**: включи `workers.dev`
+и скопируй адрес вида `https://threads-scr.tgmg.workers.dev`.
 Дальше в тексте он называется **WORKER_URL**.
 
 ## Шаг 4. Секреты
-**Workers & Pages → threads-digest → Settings → Variables and Secrets → + Add**.
+**Workers & Pages → threads-scr → Settings → Variables and Secrets → + Add**.
 Для каждого значения выбирай **Type: Secret**, затем жми **Deploy**.
 Секреты переживают автодеплои, а в `wrangler.toml` стоит `keep_vars = true`.
 
@@ -47,6 +47,7 @@ D1-база `threads-digest` уже создана, её ID прописан в 
 | `TELEGRAM_EDITOR_BOT_TOKEN` | Токен бота от @BotFather (`/newbot`) |
 | `ADMIN_IDS` | Твой Telegram ID (узнать у @userinfobot). Несколько ID — через запятую. |
 | `GDRIVE_CONFIG_ID` | Ссылка на конфиг в Google Drive, см. шаг 6. Можно добавить позже. |
+| `COOKIE_ENCRYPTION_KEY` | Ключ шифрования cookies. Готовый случайный ключ показывает страница `/setup`. Добавь **до** того, как вставлять cookies, и потом не меняй. |
 
 Добавить потом, когда дойдёт дело:
 
@@ -55,7 +56,6 @@ D1-база `threads-digest` уже создана, её ID прописан в 
 | `TELEGRAM_CHANNEL_BOT_TOKEN` | Бот, который публикует в каналы. Можно тот же токен. |
 | `TG_CHANNEL_RU`, `TG_CHANNEL_EN` | `chat_id` каналов, например `-1001234567890`. Бота нужно сделать админом канала. |
 | `YOUTUBE_OAUTH_TOKEN_RU/EN` | Загрузка Shorts |
-| `COOKIE_ENCRYPTION_KEY` | Шифрование cookies аккаунтов-сборщиков |
 
 `VIDEO_RENDERER_URL` и `PROXY_GATEWAY_URL` **больше не нужны**: ПК сам сообщает Worker'у
 адрес туннеля (шаг 7).
@@ -63,7 +63,7 @@ D1-база `threads-digest` уже создана, её ID прописан в 
 ## Шаг 5. Открыть страницу проверки, она же настройка
 Открой в браузере:
 ```
-https://threads-digest.<subdomain>.workers.dev/setup?key=<ADMIN_API_KEY>
+https://threads-scr.tgmg.workers.dev/setup?key=<ADMIN_API_KEY>
 ```
 Страница сама:
 - создаёт таблицы D1, если их нет;
@@ -94,16 +94,30 @@ https://threads-digest.<subdomain>.workers.dev/setup?key=<ADMIN_API_KEY>
    Нужны также Node.js 20+ и ffmpeg.
 3. Запусти `install.bat` (один раз), затем `run-all.bat`. При первом запуске откроется
    Блокнот с файлом `.env`. Впиши в него:
-   - `WORKER_URL` — адрес из шага 3;
+   - `WORKER_URL` — уже вписан (`https://threads-scr.tgmg.workers.dev`);
    - `ADMIN_API_KEY` — тот же, что в секретах Worker'а;
-   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` — из п.1.
+   - `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` — из п.1 (`R2_ACCOUNT_ID` уже вписан).
 4. Сохрани файл и снова запусти `run-all.bat`. Сервис поднимет туннель и сам сообщит его
    адрес Worker'у. После каждого перезапуска адрес меняется и снова сообщается
    автоматически. Окно держи открытым.
 5. Обнови страницу `/setup`: пункт «Локальный сервис на ПК» должен стать ✅.
 
-## Шаг 8 (по желанию). Cloudflare Access перед админкой
-Zero Trust → Access → Applications → закрыть `/admin/*` и `/setup` входом по почте.
+## Шаг 8. Аккаунты-сборщики (cookies)
+Ссылка на страницу аккаунтов есть вверху `/setup`. Сама страница:
+`https://threads-scr.tgmg.workers.dev/accounts?key=<ADMIN_API_KEY>`.
+
+1. Возьми **отдельный** аккаунт Threads, не основной.
+2. В браузере (лучше в отдельном профиле) войди на threads.com.
+3. Расширение **Cookie-Editor** → **Export → JSON** → вставь на страницу `/accounts`,
+   укажи название (`ru-1`) и язык → Сохранить. User-Agent подставится сам.
+4. **Не нажимай «Выйти»** в этом браузере: выход обнуляет cookies. Просто закрой вкладку.
+
+Пока ПК не на связи (шаг 7), сбор не запускается: cookies не светятся с IP дата-центра
+Cloudflare, и бесплатная квота не тратится. Если аккаунт попал на паузу или cookies
+протухли — вставь свежие под тем же названием, пауза снимется.
+
+## Шаг 9 (по желанию). Cloudflare Access перед админкой
+Zero Trust → Access → Applications → закрыть `/admin/*`, `/setup` и `/accounts` входом по почте.
 
 ---
 
@@ -114,6 +128,7 @@ Zero Trust → Access → Applications → закрыть `/admin/*` и `/setup`
 - ✅ `/setup` открыт: таблицы и webhook бота на месте
 - ✅ Конфиг на Google Drive
 - ✅ ПК запущен через `run-all.bat` и сам на связи с Worker'ом
+- ✅ Хотя бы один аккаунт-сборщик на `/accounts`
 
 ## Бесплатные лимиты: сколько тратит проект
 Ничего платного не используется: **нет Containers и нет Browser Rendering**, а именно они

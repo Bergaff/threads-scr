@@ -65,7 +65,7 @@ export async function localServiceBase(env: Env, kind: "render" | "proxy"): Prom
 
 /**
  * Регистрация/heartbeat от local/server.js. Пишем в D1 только при смене адреса
- * или раз в 30 минут (чтобы видеть «последний раз на связи»), а не на каждый пинг.
+ * или раз в 15 минут (чтобы видеть «последний раз на связи»), а не на каждый пинг.
  */
 export async function registerLocalService(
   env: Env,
@@ -77,7 +77,8 @@ export async function registerLocalService(
   memo = null;
   const prev = await readLocalService(env.DB);
   const changed = prev?.url !== url;
-  const stale = !prev || now.getTime() - Date.parse(prev.seenAt) > 30 * 60_000;
+  // seenAt освежаем раз в 15 минут: этого хватает для «ПК на связи» (порог 30 мин) и почти не тратит записи D1.
+  const stale = !prev || now.getTime() - Date.parse(prev.seenAt) > 15 * 60_000;
   if (changed || stale) {
     const info: LocalServiceInfo = {
       url,
@@ -94,4 +95,18 @@ export async function registerLocalService(
     }
   }
   return { ok: true, changed };
+}
+
+/** ПК считается на связи, если пинговал за последние 30 минут (пинг — раз в 10). */
+export function isPcOnline(seenAt: string | null | undefined, manualGateway = false, now = Date.now()): boolean {
+  if (manualGateway) return true;
+  return Boolean(seenAt) && now - Date.parse(String(seenAt)) < 30 * 60_000;
+}
+
+/** Можно ли сейчас собирать: ПК на связи (или явно разрешён сбор напрямую с IP Cloudflare). */
+export async function collectionAllowed(env: Env, allowDirect: boolean): Promise<{ ok: boolean; reason?: string }> {
+  if (allowDirect) return { ok: true };
+  const info = await readLocalService(env.DB);
+  if (isPcOnline(info?.seenAt, Boolean(env.PROXY_GATEWAY_URL))) return { ok: true };
+  return { ok: false, reason: "ПК не на связи — сбор отложен (cookies не светим с IP Cloudflare)" };
 }

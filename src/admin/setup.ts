@@ -9,7 +9,8 @@
 import type { Env } from "../env.js";
 import { ensureSchema } from "../db/schema.js";
 import { getConfig, describeConfig } from "../config/remote.js";
-import { readLocalService, localServiceBase } from "../lib/localService.js";
+import { readLocalService, localServiceBase, isPcOnline } from "../lib/localService.js";
+import { generateKey } from "../lib/cookies.js";
 
 type Status = "ok" | "warn" | "fail";
 interface Check {
@@ -35,12 +36,8 @@ const OPTIONAL_SECRETS: Array<[keyof Env, string]> = [
   ["TELEGRAM_CHANNEL_BOT_TOKEN", "бот, публикующий в каналы (можно тот же токен)"],
   ["TG_CHANNEL_RU", "chat_id канала RU"],
   ["TG_CHANNEL_EN", "chat_id канала EN"],
-  ["R2_ACCOUNT_ID", "R2-ключи для рендера на ПК (можно вместо этого в local/.env)"],
-  ["R2_ACCESS_KEY_ID", "—"],
-  ["R2_SECRET_ACCESS_KEY", "—"],
   ["YOUTUBE_OAUTH_TOKEN_RU", "загрузка Shorts RU"],
   ["YOUTUBE_OAUTH_TOKEN_EN", "загрузка Shorts EN"],
-  ["COOKIE_ENCRYPTION_KEY", "шифрование cookies аккаунтов-сборщиков"],
 ];
 
 async function run(title: string, fn: () => Promise<Omit<Check, "title">>): Promise<Check> {
@@ -93,6 +90,30 @@ export async function runSetup(env: Env, origin: string): Promise<Check[]> {
   });
 
   checks.push(
+    env.COOKIE_ENCRYPTION_KEY
+      ? { title: "Шифрование cookies", status: "ok", detail: "COOKIE_ENCRYPTION_KEY задан — cookies в базе зашифрованы" }
+      : {
+          title: "Шифрование cookies",
+          status: "warn",
+          detail:
+            "Добавь секрет COOKIE_ENCRYPTION_KEY ДО того, как вставлять cookies. Готовый случайный ключ (каждое обновление страницы — новый):\n" +
+            generateKey() +
+            "\nВажно: потом ключ не меняй — иначе сохранённые cookies придётся вставить заново.",
+        },
+  );
+
+  checks.push(
+    await run("Аккаунты-сборщики (cookies)", async () => {
+      const r = await env.DB.prepare(
+        "SELECT count(*) AS n, sum(CASE WHEN enabled = 1 AND status != 'dead' AND (pause_until IS NULL OR pause_until < datetime('now')) THEN 1 ELSE 0 END) AS active FROM accounts",
+      ).first<{ n: number; active: number | null }>();
+      const link = `${origin}/accounts?key=…`;
+      if (!r?.n) return { status: "warn", detail: `Пока нет ни одного. Добавить: ${link}` };
+      return { status: (r.active ?? 0) > 0 ? "ok" : "warn", detail: `Всего ${r.n}, активных ${r.active ?? 0}. Управление: ${link}` };
+    }),
+  );
+
+  checks.push(
     await run("Конфиг (Google Drive)", async () => {
       const loaded = await getConfig(env, { force: true });
       const status: Status = loaded.meta.lastError ? "fail" : loaded.meta.origin === "default" ? "warn" : "ok";
@@ -111,6 +132,8 @@ export async function runSetup(env: Env, origin: string): Promise<Check[]> {
         throw new Error(`${base} не отвечает: ${e instanceof Error ? e.message : String(e)}. ПК выключен или окно сервиса закрыто?`);
       });
       const seen = info?.seenAt ? `, последний раз на связи ${info.seenAt}` : "";
+      const online = isPcOnline(info?.seenAt, Boolean(env.PROXY_GATEWAY_URL));
+      if (!online && !res.ok) return { status: "fail", detail: `${base} не отвечает${seen}. Пока ПК не на связи, сбор не запускается.` };
       return res.ok
         ? { status: "ok", detail: `${base} отвечает${seen}` }
         : { status: "fail", detail: `${base} ответил HTTP ${res.status}${seen}` };
@@ -140,7 +163,7 @@ function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-export function renderSetupHtml(checks: Check[]): string {
+export function renderSetupHtml(checks: Check[], accountsLink = ""): string {
   const icon = { ok: "✅", warn: "⚠️", fail: "❌" };
   const rows = checks
     .map((c) => `<tr class="${c.status}"><td>${icon[c.status]}</td><td><b>${esc(c.title)}</b><pre>${esc(c.detail)}</pre></td></tr>`)
@@ -153,6 +176,7 @@ td{vertical-align:top;padding:8px 6px;border-bottom:1px solid #eee}pre{white-spa
 .fail b{color:#b00020}h1{font-size:20px}</style>
 <h1>Threads Digest — ${fails ? `есть проблемы: ${fails}` : "всё готово"}</h1>
 <p>Страницу можно обновлять сколько угодно — повторный запуск ничего не ломает.</p>
+<p>${accountsLink ? `<a href="${accountsLink}">→ Аккаунты-сборщики (вставить cookies)</a>` : ""}</p>
 <table>${rows}</table></html>`;
 }
 
@@ -168,5 +192,6 @@ export async function handleSetup(env: Env, req: Request): Promise<Response> {
     return new Response("Нужен ?key=<ADMIN_API_KEY>", { status: 401, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
   const checks = await runSetup(env, url.origin);
-  return new Response(renderSetupHtml(checks), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+  const accountsLink = `/accounts?key=${encodeURIComponent(env.ADMIN_API_KEY)}`;
+  return new Response(renderSetupHtml(checks, accountsLink), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }

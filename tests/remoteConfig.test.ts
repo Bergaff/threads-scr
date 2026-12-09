@@ -14,7 +14,7 @@ const ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
 
 describe("resolveDriveSource", () => {
   it("голый ID → прямое скачивание", () => {
-    expect(resolveDriveSource(ID)?.url).toBe(`https://drive.google.com/uc?export=download&id=${ID}`);
+    expect(resolveDriveSource(ID)?.url).toBe(`https://drive.usercontent.google.com/download?id=${ID}&export=download&confirm=t`);
   });
   it("ссылка «Поделиться» /file/d/ID/view", () => {
     const r = resolveDriveSource(`https://drive.google.com/file/d/${ID}/view?usp=sharing`);

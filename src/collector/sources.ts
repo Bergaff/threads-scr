@@ -21,7 +21,8 @@ export const SOURCES: SourceDef[] = [
   { id: "api", label: "Threads API keyword_search", enabled: false, intervalMinutes: 240, description: "И5 (опционально): нужна проверка приложения в Meta" },
 ];
 
-export const THREADS_BASE = "https://www.threads.net";
+// С 2025 года Threads живёт на threads.com (threads.net редиректит туда).
+export const THREADS_BASE = "https://www.threads.com";
 
 export function feedUrl(): string {
   return `${THREADS_BASE}/`;

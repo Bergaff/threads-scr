@@ -39,6 +39,7 @@
     "dropAfterLowSecondMeasure": true,
     "feedScrollTarget": 100,
     "dailyPageBudgetPerAccount": 400,
+    "allowDirectWithoutPc": false,
     "sessionPauseMinMinutes": 10,
     "maxPagesPerSession": 20,
     "scrollPauseMs": [

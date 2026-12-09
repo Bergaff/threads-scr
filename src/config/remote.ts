@@ -71,15 +71,22 @@ export function resolveDriveSource(input: string): { url: string; kind: "drive" 
   const s = input.trim();
   if (!s) return null;
 
-  const docs = s.match(/docs\.google\.com\/document\/d\/([\w-]{10,})/);
+  if (/drive\.google\.com\/(drive\/)?(u\/\d+\/)?folders\//.test(s)) {
+    throw new Error("Это ссылка на ПАПКУ. Нужна ссылка на сам файл: ПКМ по файлу → Поделиться → Копировать ссылку");
+  }
+  if (/docs\.google\.com\/(spreadsheets|presentation)\//.test(s)) {
+    throw new Error("Это Google Таблица/Презентация. Нужен обычный .json-файл (или Google Документ)");
+  }
+  const docs = s.match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{10,})/);
   if (docs) {
     return { url: `https://docs.google.com/document/d/${docs[1]}/export?format=txt`, kind: "docs", id: docs[1] };
   }
-  const fileD = s.match(/drive\.google\.com\/file\/d\/([\w-]{10,})/);
+  const fileD = s.match(/drive\.google\.com\/(?:u\/\d+\/)?file\/(?:u\/\d+\/)?d\/([\w-]{10,})/);
   const idParam = s.match(/(?:drive|docs)\.google\.com\/.*[?&]id=([\w-]{10,})/);
   const id = fileD?.[1] ?? idParam?.[1] ?? (/^[\w-]{10,}$/.test(s) ? s : null);
   if (id) {
-    return { url: `https://drive.google.com/uc?export=download&id=${id}`, kind: "drive", id };
+    // Прямой адрес скачивания (без промежуточного редиректа); confirm=t — без страницы «не удалось проверить на вирусы».
+    return { url: `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`, kind: "drive", id };
   }
   if (/^https:\/\//i.test(s)) return { url: s, kind: "url", id: null };
   return null;
@@ -199,19 +206,33 @@ export async function fetchRemoteText(url: string, fetchImpl: typeof fetch = fet
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
     const res = await fetchImpl(url, { redirect: "follow", signal: ctrl.signal, headers: { Accept: "application/json,text/plain,*/*" } });
-    if (!res.ok) throw new Error(`Drive ответил HTTP ${res.status}`);
     const text = await res.text();
+    if (res.status === 404) throw new Error("Файл не найден (HTTP 404): проверь ссылку, файл мог быть удалён или заменён новым");
+    if (res.status === 401 || res.status === 403) throw new Error(`Нет доступа (HTTP ${res.status}): открой доступ «Все, у кого есть ссылка → Читатель»`);
+    if (!res.ok) throw new Error(`Drive ответил HTTP ${res.status}`);
     if (text.length > MAX_BYTES) throw new Error(`Файл больше ${MAX_BYTES / 1024} КБ`);
     const ct = res.headers.get("content-type") ?? "";
     if (ct.includes("text/html") || /^\s*<(!doctype|html)/i.test(text)) {
-      throw new Error(
-        "Drive вернул HTML-страницу вместо файла: откройте доступ «Все, у кого есть ссылка → Читатель» и проверьте ID",
-      );
+      throw new Error(explainHtml(text, res.url));
     }
     return text;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Понять по HTML-странице Google, что не так, и сказать человеческими словами. */
+export function explainHtml(html: string, finalUrl = ""): string {
+  const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "").trim().slice(0, 80);
+  const t = `${title} ${finalUrl}`.toLowerCase();
+  const where = title ? ` (страница Google: «${title}»)` : "";
+  if (/accounts\.google|sign in|signin|вход|войдите|servicelogin/.test(t)) {
+    return `Файл закрыт${where}: открой доступ «Все, у кого есть ссылка → Читатель». Если Drive рабочий/учебный — администратор мог запретить внешний доступ, загрузи файл на личный Gmail-диск`;
+  }
+  if (/virus|вирус/.test(t)) return `Drive просит подтвердить скачивание${where} — загрузи файл заново, он должен быть меньше 100 МБ`;
+  if (/404|not found|не найден|does not exist/.test(t)) return `Файл не найден${where}: проверь ссылку`;
+  if (/quota|limit|превышен/.test(t)) return `Drive временно ограничил скачивание${where} — попробуй позже или загрузи файл заново`;
+  return `Drive вернул HTML-страницу вместо файла${where}: открой доступ «Все, у кого есть ссылка → Читатель» и проверь, что ссылка ведёт на .json-файл`;
 }
 
 // ── Кэш ────────────────────────────────────────────────────────────────────
@@ -273,12 +294,18 @@ export interface GetConfigOptions {
 export async function getConfig(env: Env, opts: GetConfigOptions = {}): Promise<LoadedConfig> {
   const now = opts.now ?? Date.now();
   const sourceInput = env.GDRIVE_CONFIG_ID?.trim() ?? "";
-  const source = sourceInput ? resolveDriveSource(sourceInput) : null;
+  let source: ReturnType<typeof resolveDriveSource> = null;
+  let sourceError: string | null = null;
+  try {
+    source = sourceInput ? resolveDriveSource(sourceInput) : null;
+  } catch (err) {
+    sourceError = err instanceof Error ? err.message : String(err);
+  }
 
   // Drive не настроен — просто дефолты, без обращений к D1 и сети.
   if (!source) {
     const loaded = toLoaded(buildConfig(null), null, "default");
-    if (sourceInput) loaded.meta.lastError = "GDRIVE_CONFIG_ID не похож на ID файла или ссылку Google Drive";
+    if (sourceInput) loaded.meta.lastError = sourceError ?? "GDRIVE_CONFIG_ID не похож на ID файла или ссылку Google Drive";
     return loaded;
   }
 
@@ -399,6 +426,7 @@ export function describeConfig(loaded: LoadedConfig): string {
   const c = loaded.config;
   const lines = [
     `⚙️ Конфиг: ${originText}`,
+    m.source ? `Скачиваю отсюда: ${m.source}` : null,
     m.checkedAt ? `Проверен: ${m.checkedAt}` : null,
     m.changedAt ? `Изменён: ${m.changedAt}` : null,
     `Обновление: раз в ${c.remote.refreshMinutes} мин`,

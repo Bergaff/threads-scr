@@ -6,6 +6,7 @@
 
 import type { Env } from "../env.js";
 import { getConfig } from "../config/remote.js";
+import { saveAccount } from "./accountsPage.js";
 
 function authorized(env: Env, req: Request): boolean {
   const key = req.headers.get("X-Admin-Key");
@@ -30,18 +31,20 @@ export async function handleAdmin(env: Env, req: Request, path: string): Promise
   }
 
   if (path === "/admin/accounts" && req.method === "POST") {
+    // То же, что форма /accounts: cookies в любом формате, шифруются COOKIE_ENCRYPTION_KEY.
     const body = (await req.json()) as Record<string, unknown>;
-    const id = `acc_${Date.now()}`;
-    await env.DB.prepare(
-      `INSERT INTO accounts (id, label, lang, cookies_enc, proxy, user_agent, locale, timezone)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
-      id, String(body.label ?? id), String(body.lang ?? "ru"),
-      JSON.stringify(body.cookies ?? {}), String(body.proxy ?? ""),
-      String(body.user_agent ?? "Mozilla/5.0"), String(body.locale ?? "ru-RU"),
-      String(body.timezone ?? "Europe/Moscow"),
-    ).run();
-    return json({ id }, 201);
+    try {
+      const r = await saveAccount(env, {
+        label: String(body.label ?? ""),
+        lang: String(body.lang ?? "ru"),
+        cookies: typeof body.cookies === "string" ? body.cookies : JSON.stringify(body.cookies ?? {}),
+        proxy: body.proxy ? String(body.proxy) : "",
+        userAgent: body.user_agent ? String(body.user_agent) : "",
+      });
+      return json(r, r.created ? 201 : 200);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   }
 
   if (path === "/admin/authors" && req.method === "GET") {

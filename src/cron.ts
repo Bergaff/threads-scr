@@ -8,6 +8,7 @@
 import type { Env } from "./env.js";
 import { planJobs } from "./scheduler/planner.js";
 import { getConfig } from "./config/remote.js";
+import { collectionAllowed } from "./lib/localService.js";
 
 /** Когда последний раз ставили ленту/поиск — чтобы не дёргать их каждые 5 минут. */
 interface SchedulerState {
@@ -43,7 +44,8 @@ export async function handleCron(env: Env, scheduledTime: number): Promise<void>
     id: String(a.id),
     lang: a.lang as "ru" | "en",
     enabled: Number(a.enabled) === 1,
-    paused: String(a.status) !== "ok" || (a.pause_until != null && new Date(String(a.pause_until)) > now),
+    // Пауза снимается сама, когда истёк pause_until; «dead» — только вручную (новые cookies).
+    paused: String(a.status) === "dead" || (a.pause_until != null && new Date(String(a.pause_until)) > now),
     pagesToday: String(a.pages_date ?? "") === today ? Number(a.pages_today ?? 0) : 0,
   }));
 
@@ -89,7 +91,9 @@ export async function handleCron(env: Env, scheduledTime: number): Promise<void>
     lastFeedAt: Object.fromEntries(plannerAccounts.map((a) => [a.id, toDate(state.feed[a.id])])),
   });
 
-  const queued = jobs.slice(0, 50);
+  // Без ПК сбор не ставим вовсе: cookies не светятся с IP Cloudflare, а очередь не тратится впустую.
+  const gate = await collectionAllowed(env, config.collector.allowDirectWithoutPc);
+  const queued = gate.ok ? jobs.slice(0, 50) : [];
   let stateChanged = false;
   for (const job of queued) {
     if (job.type === "collect_feed" && job.accountId) {

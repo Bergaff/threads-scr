@@ -7,6 +7,7 @@
  *  *    /admin/*             — веб-админка (X-Admin-Key)
  *  GET  /media/*             — карточки/ассеты из R2 (публичный доступ по ключу)
  *  GET  /setup?key=…         — проверка/настройка из браузера (таблицы D1, webhook бота)
+ *  GET/POST /accounts?key=…  — аккаунты-сборщики: вставить cookies из браузера
  *  POST /local/register      — ПК сообщает адрес своего туннеля (X-Admin-Key)
  *
  * Cron (каждые 5 минут) → планировщик → Queue → обработчики.
@@ -20,6 +21,7 @@ import { handleCron } from "./cron.js";
 import { handleJob } from "./jobs/handlers.js";
 import { ensureSchema } from "./db/schema.js";
 import { handleSetup, telegramWebhookSecret } from "./admin/setup.js";
+import { handleAccountsPage } from "./admin/accountsPage.js";
 import { registerLocalService } from "./lib/localService.js";
 
 export default {
@@ -35,6 +37,10 @@ export default {
 
     if (url.pathname === "/setup" && req.method === "GET") {
       return handleSetup(env, req);
+    }
+
+    if (url.pathname === "/accounts" && (req.method === "GET" || req.method === "POST")) {
+      return handleAccountsPage(env, req);
     }
 
     if (url.pathname === "/local/register" && req.method === "POST") {

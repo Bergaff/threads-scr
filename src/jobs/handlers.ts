@@ -21,7 +21,8 @@ import { publishToTelegram } from "../publish/telegram.js";
 import { buildYoutubeMeta } from "../publish/youtube.js";
 import { buildRenderRequest } from "../lib/containerApi.js";
 import { getConfig } from "../config/remote.js";
-import { localServiceBase } from "../lib/localService.js";
+import { localServiceBase, collectionAllowed } from "../lib/localService.js";
+import { openCookies } from "../lib/cookies.js";
 
 async function loadAccount(env: Env, accountId?: string): Promise<CollectorAccount | null> {
   const row = accountId
@@ -30,9 +31,10 @@ async function loadAccount(env: Env, accountId?: string): Promise<CollectorAccou
   if (!row) return null;
   let cookies: Record<string, string> = {};
   try {
-    cookies = JSON.parse(String(row.cookies_enc)) as Record<string, string>;
-  } catch {
-    cookies = {};
+    cookies = await openCookies(String(row.cookies_enc ?? ""), env.COOKIE_ENCRYPTION_KEY);
+  } catch (err) {
+    await log(env.DB, "error", `Cookies аккаунта ${String(row.label)} не расшифрованы: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
   }
   return {
     id: String(row.id),
@@ -42,6 +44,7 @@ async function loadAccount(env: Env, accountId?: string): Promise<CollectorAccou
     userAgent: String(row.user_agent ?? "Mozilla/5.0"),
     locale: String(row.locale ?? "ru-RU"),
     timezone: String(row.timezone ?? "Europe/Moscow"),
+    proxy: row.proxy ? String(row.proxy) : undefined,
   };
 }
 
@@ -64,6 +67,12 @@ async function pauseAccount(env: Env, accountId: string, err: CollectorError): P
 }
 
 async function collect(env: Env, account: CollectorAccount, url: string, source: string): Promise<void> {
+  const { config } = await getConfig(env);
+  const gate = await collectionAllowed(env, config.collector.allowDirectWithoutPc);
+  if (!gate.ok) {
+    await log(env.DB, "info", `${source} (${account.label}): ${gate.reason}`);
+    return;
+  }
   try {
     // Прокси — через локальный HTTP-шлюз на ПК пользователя (PROXY_GATEWAY_URL).
     // Контейнер для прокси НЕ используется: cron каждые 5 мин его бы не давал заснуть → круглосуточный биллинг.
@@ -74,7 +83,6 @@ async function collect(env: Env, account: CollectorAccount, url: string, source:
     });
     const payload = json ?? body;
     const posts = typeof payload === "string" ? [] : parseThreadsPayload(payload);
-    const { config } = await getConfig(env);
     for (const p of posts) {
       const lang = detectLanguage(p.text);
       const filter = applyFilters(
@@ -91,11 +99,15 @@ async function collect(env: Env, account: CollectorAccount, url: string, source:
       await saveSnapshot(env.DB, p.code, { likes: p.likes, replies: p.replies, reposts: p.reposts, quotes: p.quotes, views: p.views });
     }
     await env.DB.prepare(
-      "UPDATE accounts SET status = 'ok', backoff_level = 0, last_ok_at = datetime('now'), pages_today = pages_today + 1, updated_at = datetime('now') WHERE id = ?",
+      `UPDATE accounts SET status = 'ok', pause_until = NULL, backoff_level = 0, last_ok_at = datetime('now'),
+         pages_today = CASE WHEN pages_date = date('now') THEN pages_today + 1 ELSE 1 END,
+         pages_date = date('now'), updated_at = datetime('now') WHERE id = ?`,
     ).bind(account.id).run();
     await log(env.DB, "info", `Collected ${posts.length} posts via ${source} (${account.label})`);
   } catch (err) {
-    if (err instanceof CollectorError) await pauseAccount(env, account.id, err);
+    // Сетевая ошибка (ПК/туннель недоступен, 5xx) — аккаунт не виноват: не ставим на паузу и не спамим админам.
+    if (err instanceof CollectorError && err.kind !== "network") await pauseAccount(env, account.id, err);
+    else if (err instanceof CollectorError) await log(env.DB, "warn", `Collect ${source} (${account.label}): сеть — ${err.message}`);
     else await log(env.DB, "error", `Collect failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

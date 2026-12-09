@@ -38,7 +38,7 @@ export interface ParsedPost {
 
 export type SourceKind = "feed" | "authors" | "search" | "trending" | "api";
 
-const SITE = "https://www.threads.net";
+const SITE = "https://www.threads.com";
 
 function num(v: unknown): number {
   const n = typeof v === "string" ? Number(v) : (v as number);
