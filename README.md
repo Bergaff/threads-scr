@@ -50,7 +50,8 @@ npm run typecheck
 | GET/POST | `/admin/accounts` | Аккаунты-сборщики (cookies, прокси, язык) |
 | GET | `/admin/authors` | Авторы (seed / стоп-лист) |
 | GET | `/admin/top?lang=ru` | Топ кандидатов по `score` |
-| GET | `/admin/config` | Конфиг приложения |
+| GET | `/admin/config` | Действующий конфиг (Google Drive поверх `config/default.json`) |
+| POST | `/admin/config/reload` | Перечитать конфиг с Google Drive сейчас |
 | GET | `/media/*` | Карточки и ассеты из R2 |
 
 Админка требует заголовок `X-Admin-Key: <ADMIN_API_KEY>`.
@@ -80,11 +81,15 @@ npm run typecheck
 
 ## Конфигурация
 
-- `config/default.json` — коэффициенты оценки, фильтры, расписание слотов,
-  бюджет страниц, параметры Shorts и карточек.
+- **Рабочий конфиг — на Google Drive** (секрет `GDRIVE_CONFIG_ID`): правится без
+  передеплоя, перечитывается раз в 10 мин или по `/reload_config` в боте.
+  См. [docs/GOOGLE_DRIVE_CONFIG.md](docs/GOOGLE_DRIVE_CONFIG.md).
+- `config/default.json` — шаблон и запасные значения: коэффициенты оценки, фильтры,
+  расписание слотов, бюджет страниц, параметры Shorts и карточек, `seeds` (авторы и
+  ключевые слова). Файл на Drive накладывается поверх него.
 - `wrangler.toml` — D1/R2/Queues/Cron/Workers AI, провайдеры.
 - `prompts/*.md` — промпты нейросети (правятся без программиста).
-- `seeds/` — стартовые авторы и ключевые слова на каждый язык.
+- `seeds/` — исходные списки авторов/слов (уже перенесены в раздел `seeds` конфига).
 
 ## Этапы внедрения (по ТЗ)
 

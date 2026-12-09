@@ -4,8 +4,8 @@
 Тяжёлое (ffmpeg/прокси) крутится локально (см. `local/`), поэтому Cloudflare платит
 только за лёгкое. Ниже — что создать и какими командами.
 
-> Перед началом: `wrangler login` (или уже залогинен). Workers Paid ($5/мес) на аккаунте
-> уже должен быть включён (нужен для cron раз в 5 мин и Queues).
+> Перед началом: `wrangler login` (или уже залогинен). Проект укладывается в **бесплатные
+> лимиты** плана — расчёт в конце файла. Контейнеры и Browser Rendering не используются.
 
 ## 1. D1 — база (раздел 13 ТЗ)
 База уже создана, `database_id` прописан в `wrangler.toml` (`21e58e47-3387-45a5-a846-5345d1852033`).
@@ -61,7 +61,8 @@ wrangler deploy
 `TELEGRAM_EDITOR_BOT_TOKEN`, `TELEGRAM_CHANNEL_BOT_TOKEN`, `TG_CHANNEL_RU`, `TG_CHANNEL_EN`,
 `ADMIN_IDS`, `ADMIN_API_KEY`, `COOKIE_ENCRYPTION_KEY`, `YOUTUBE_OAUTH_TOKEN_RU`,
 `YOUTUBE_OAUTH_TOKEN_EN`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
-`VIDEO_RENDERER_URL`, `PROXY_GATEWAY_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`.
+`VIDEO_RENDERER_URL`, `PROXY_GATEWAY_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
+`GDRIVE_CONFIG_ID` (ссылка на рабочий конфиг в Google Drive, см. шаг 9).
 
 Переменные `ENVIRONMENT`, `SITE_URL`, `BOT_USERNAME`, `LLM_PROVIDER`, `LLM_MODEL`,
 `TTS_PROVIDER`, `R2_BUCKET` уже заданы в `[vars]` `wrangler.toml` — их менять не надо.
@@ -89,7 +90,17 @@ curl -F "url=https://threads-digest.<subdomain>.workers.dev/webhook/telegram" \
      https://api.telegram.org/bot<TELEGRAM_EDITOR_BOT_TOKEN>/setWebhook
 ```
 
-## 9. (Опционально) Cloudflare Access перед админкой
+## 9. Рабочий конфиг в Google Drive (правка без передеплоя)
+1. Загрузи `config/default.json` на Google Drive (или только изменённые ключи).
+2. Поделиться → «Все, у кого есть ссылка» → Читатель → скопируй ссылку.
+3. Впиши ссылку в `GDRIVE_CONFIG_ID` в `secrets.json` → `wrangler secret bulk secrets.json`.
+4. В боте-редакторе: `/reload_config` — бот покажет, что конфиг подхватился.
+
+Дальше правишь файл на Drive — Worker перечитывает его раз в 10 минут (или сразу по
+`/reload_config`). Битый JSON или недоступный Drive не роняют работу: остаётся последняя
+удачная версия. Подробно: `docs/GOOGLE_DRIVE_CONFIG.md`.
+
+## 10. (Опционально) Cloudflare Access перед админкой
 `/admin/*` защищён `X-Admin-Key`, но лучше навесить Cloudflare Access (Zero Trust) —
 это отсекёт лишний трафик до Worker'а.
 
@@ -101,6 +112,25 @@ curl -F "url=https://threads-digest.<subdomain>.workers.dev/webhook/telegram" \
 - ✅ Workers AI (биндинг `AI`)
 - ✅ Секреты (список выше) + 2 URL туннеля
 - ✅ Telegram-бот + webhook
+- ✅ Рабочий конфиг на Google Drive (`GDRIVE_CONFIG_ID`)
 
-Доп. плата за этот проект — **≈ $0** поверх уже оплаченного $5 Paid (Worker/D1/R2/Queues/AI
-здесь мизерны). Всё тяжёлое — на твоём ПК.
+## Бесплатные лимиты: сколько тратит проект
+Ничего платного не используется: **нет Containers, нет Browser Rendering** (они и дают
+текущий перерасход по другим проектам). Оценка в месяц при 2 аккаунтах-сборщиках:
+
+| Ресурс | Расход Threads Digest | Включено в план | Доплата |
+|---|---|---|---|
+| Workers запросы (cron + очередь + webhook) | ~0.1 млн | 10 млн | $0 |
+| Queues операции (≤50 задач за cron, лимит страниц 400/акк/сутки) | ~0.1–0.2 млн | 1 млн | $0 |
+| D1 записи (посты, замеры, `app_config`) | ~1–3 млн | 50 млн | $0 |
+| D1 чтения | ~5–10 млн | 25 млрд | $0 |
+| R2 хранение (карточки + ролики, 30 дней) | ~1–3 ГБ | 10 ГБ | $0 |
+| R2 операции A/B | десятки тысяч | 1 млн / 10 млн | $0 |
+| Workers AI | ~5 постов/сутки | 10 тыс. нейронов/сутки | $0 |
+| Google Drive (конфиг) | ≤144 скачиваний/сутки | subrequest — бесплатно | $0 |
+| Containers / Browser Rendering | **0** | — | $0 |
+
+Защиты от случайного роста: максимум 50 задач за один cron, лента и поиск ставятся
+только по интервалам из конфига (состояние в `app_config.scheduler_state`), бюджет страниц
+на аккаунт (`collector.dailyPageBudgetPerAccount`). Всё тяжёлое (ffmpeg, Piper TTS, прокси)
+работает на твоём ПК.

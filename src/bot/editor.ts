@@ -7,6 +7,7 @@
 import type { Env } from "../env.js";
 import { isAdmin } from "../env.js";
 import { TelegramClient } from "./telegram.js";
+import { getConfig, describeConfig } from "../config/remote.js";
 
 export interface TgUpdate {
   update_id: number;
@@ -123,11 +124,18 @@ export async function handleEditorUpdate(env: Env, update: TgUpdate): Promise<vo
       case "/takedown":
         await tg.sendMessage(msg.chat.id, await takedown(env, args.join(" ")));
         break;
+      case "/config":
+        await tg.sendMessage(msg.chat.id, describeConfig(await getConfig(env)));
+        break;
+      case "/reload_config":
+        // Перечитать JSON с Google Drive сразу после правки, не дожидаясь refreshMinutes.
+        await tg.sendMessage(msg.chat.id, describeConfig(await getConfig(env, { force: true })));
+        break;
       default:
         if (text.startsWith("/")) {
           await tg.sendMessage(
             msg.chat.id,
-            "Команды: /queue · /top ru|en · /accounts · /stats · /takedown <код>",
+            "Команды: /queue · /top ru|en · /accounts · /stats · /takedown <код> · /config · /reload_config",
           );
         }
         // Иначе: текст правки для состояния bot_states (edit_text) — обрабатывается

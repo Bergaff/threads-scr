@@ -5,6 +5,7 @@
  */
 
 import type { Env } from "../env.js";
+import { getConfig } from "../config/remote.js";
 
 function authorized(env: Env, req: Request): boolean {
   const key = req.headers.get("X-Admin-Key");
@@ -61,9 +62,16 @@ export async function handleAdmin(env: Env, req: Request, path: string): Promise
     return json(rows.results);
   }
 
+  // Действующий конфиг: Google Drive (GDRIVE_CONFIG_ID) поверх config/default.json.
   if (path === "/admin/config" && req.method === "GET") {
-    const rows = await env.DB.prepare("SELECT key, value FROM app_config").all();
-    return json(rows.results);
+    const loaded = await getConfig(env);
+    return json(loaded);
+  }
+
+  // Перечитать конфиг с Google Drive прямо сейчас (не дожидаясь refreshMinutes).
+  if (path === "/admin/config/reload" && req.method === "POST") {
+    const loaded = await getConfig(env, { force: true });
+    return json(loaded.meta, loaded.meta.lastError ? 502 : 200);
   }
 
   return json({ error: "not found" }, 404);

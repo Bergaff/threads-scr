@@ -1,4 +1,7 @@
 {
+  "remote": {
+    "refreshMinutes": 10
+  },
   "scoring": {
     "replyWeight": 3,
     "repostWeight": 4,
@@ -25,28 +28,93 @@
     "anonymizeBelowFollowers": 10000
   },
   "collector": {
-    "remeasureDelaysHours": [1, 3, 6, 12, 24],
+    "remeasureDelaysHours": [
+      1,
+      3,
+      6,
+      12,
+      24
+    ],
     "remeasureMaxAgeHours": 48,
     "dropAfterLowSecondMeasure": true,
     "feedScrollTarget": 100,
     "dailyPageBudgetPerAccount": 400,
     "sessionPauseMinMinutes": 10,
     "maxPagesPerSession": 20,
-    "scrollPauseMs": [1000, 4000],
+    "scrollPauseMs": [
+      1000,
+      4000
+    ],
     "cookieCheckIntervalHours": 6,
-    "backoffMinutes": [15, 60, 360],
+    "backoffMinutes": [
+      15,
+      60,
+      360
+    ],
     "sources": {
-      "feed": { "enabled": true, "intervalMinutes": 90 },
-      "authors": { "enabled": true, "hotIntervalMinutes": 150, "coldIntervalMinutes": 1440 },
-      "search": { "enabled": true, "intervalMinutes": 240 },
-      "trending": { "enabled": true, "intervalMinutes": 90 }
+      "feed": {
+        "enabled": true,
+        "intervalMinutes": 90
+      },
+      "authors": {
+        "enabled": true,
+        "hotIntervalMinutes": 150,
+        "coldIntervalMinutes": 1440
+      },
+      "search": {
+        "enabled": true,
+        "intervalMinutes": 240
+      },
+      "trending": {
+        "enabled": true,
+        "intervalMinutes": 90
+      }
     }
   },
   "channels": {
-    "tg_ru": { "enabled": true, "lang": "ru", "slots": ["09:00", "13:00", "19:00", "22:00"], "timezone": "Europe/Moscow", "auto": false },
-    "tg_en": { "enabled": true, "lang": "en", "slots": ["08:00", "12:00", "18:00"], "timezone": "America/New_York", "auto": false },
-    "yt_ru": { "enabled": true, "lang": "ru", "slots": ["10:00", "20:00"], "timezone": "Europe/Moscow", "auto": false },
-    "yt_en": { "enabled": true, "lang": "en", "slots": ["09:00", "19:00"], "timezone": "America/New_York", "auto": false }
+    "tg_ru": {
+      "enabled": true,
+      "lang": "ru",
+      "slots": [
+        "09:00",
+        "13:00",
+        "19:00",
+        "22:00"
+      ],
+      "timezone": "Europe/Moscow",
+      "auto": false
+    },
+    "tg_en": {
+      "enabled": true,
+      "lang": "en",
+      "slots": [
+        "08:00",
+        "12:00",
+        "18:00"
+      ],
+      "timezone": "America/New_York",
+      "auto": false
+    },
+    "yt_ru": {
+      "enabled": true,
+      "lang": "ru",
+      "slots": [
+        "10:00",
+        "20:00"
+      ],
+      "timezone": "Europe/Moscow",
+      "auto": false
+    },
+    "yt_en": {
+      "enabled": true,
+      "lang": "en",
+      "slots": [
+        "09:00",
+        "19:00"
+      ],
+      "timezone": "America/New_York",
+      "auto": false
+    }
   },
   "shorts": {
     "minDurationSec": 30,
@@ -73,5 +141,47 @@
   "stats": {
     "weightBoostMax": 1.5,
     "weightCutMin": 0.7
+  },
+  "seeds": {
+    "authors": [
+      {
+        "username": "example_ru_author_1",
+        "lang": "ru",
+        "hot": true
+      },
+      {
+        "username": "example_ru_author_2",
+        "lang": "ru",
+        "hot": false
+      },
+      {
+        "username": "example_en_author_1",
+        "lang": "en",
+        "hot": true
+      },
+      {
+        "username": "example_en_author_2",
+        "lang": "en",
+        "hot": false
+      }
+    ],
+    "keywords": {
+      "ru": [
+        "продуктивность",
+        "выгорание",
+        "работа",
+        "технологии",
+        "книги",
+        "спорт"
+      ],
+      "en": [
+        "productivity",
+        "burnout",
+        "work",
+        "technology",
+        "books",
+        "fitness"
+      ]
+    }
   }
 }

@@ -20,6 +20,7 @@ import { TelegramClient } from "../bot/telegram.js";
 import { publishToTelegram } from "../publish/telegram.js";
 import { buildYoutubeMeta } from "../publish/youtube.js";
 import { buildRenderRequest } from "../lib/containerApi.js";
+import { getConfig } from "../config/remote.js";
 
 async function loadAccount(env: Env, accountId?: string): Promise<CollectorAccount | null> {
   const row = accountId
@@ -71,11 +72,13 @@ async function collect(env: Env, account: CollectorAccount, url: string, source:
     });
     const payload = json ?? body;
     const posts = typeof payload === "string" ? [] : parseThreadsPayload(payload);
+    const { config } = await getConfig(env);
     for (const p of posts) {
       const lang = detectLanguage(p.text);
       const filter = applyFilters(
         { text: p.text, authorUsername: p.authorUsername, authorFollowers: p.followers, hasMedia: p.mediaType !== "none", isPaidPartnership: p.isPaidPartnership },
         { stoplist: new Set() },
+        config.filters,
       );
       await savePost(env.DB, {
         code: p.code, url: p.url, authorUsername: p.authorUsername, authorName: p.authorName,
@@ -155,17 +158,18 @@ export async function handleJob(env: Env, job: JobMessage): Promise<void> {
 }
 
 async function scoreCandidates(env: Env): Promise<void> {
-  // Топ-N по score за последние 24 часа на каждый язык (раздел 4.4).
+  // Топ-N по score за последние candidateWindowHours (24ч) на каждый язык (раздел 4.4).
+  const { config } = await getConfig(env);
   const rows = await env.DB.prepare(
     `SELECT p.code, p.text, p.lang, p.media_type, p.taken_at, p.author_username,
             s.likes, s.replies, s.reposts, s.quotes, a.median_eng
      FROM posts p
      JOIN post_snapshots s ON s.post_code = p.code
      JOIN authors a ON a.username = p.author_username
-     WHERE p.taken_at >= datetime('now','-24 hours')
+     WHERE p.taken_at >= datetime('now', ?)
        AND (p.filter_reasons IS NULL OR p.filter_reasons = '[]')
      ORDER BY s.measured_at DESC`,
-  ).all<Record<string, unknown>>();
+  ).bind(`-${config.scoring.candidateWindowHours} hours`).all<Record<string, unknown>>();
   const latest = new Map<string, Record<string, unknown>>();
   for (const r of rows.results) {
     if (!latest.has(String(r.code))) latest.set(String(r.code), r);
@@ -177,7 +181,7 @@ async function scoreCandidates(env: Env): Promise<void> {
       reposts: Number(r.reposts ?? 0), quotes: Number(r.quotes ?? 0),
     };
     const kind = classifyContent(String(r.text ?? ""), false, String(r.media_type ?? "none") !== "none");
-    const breakdown = computeScore({ metrics, ageHours, authorMedianEng: Number(r.median_eng ?? 0), contentKind: kind });
+    const breakdown = computeScore({ metrics, ageHours, authorMedianEng: Number(r.median_eng ?? 0), contentKind: kind }, config.scoring);
     await env.DB.prepare(
       `INSERT INTO candidates (post_code, lang, score, score_parts, status)
        VALUES (?, ?, ?, ?, 'new')`,

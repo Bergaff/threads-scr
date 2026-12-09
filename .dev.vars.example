@@ -21,3 +21,6 @@ PROXY_GATEWAY_URL="https://xyz.trycloudflare.com"
 R2_ACCOUNT_ID=""
 R2_ACCESS_KEY_ID=""
 R2_SECRET_ACCESS_KEY=""
+# Рабочий конфиг на Google Drive (ID файла или ссылка «Поделиться»), см. docs/GOOGLE_DRIVE_CONFIG.md.
+# Пусто → используется config/default.json.
+GDRIVE_CONFIG_ID=""

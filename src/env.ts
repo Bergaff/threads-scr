@@ -38,6 +38,9 @@ export interface Env {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   R2_BUCKET?: string;
+  // Рабочий конфиг на Google Drive (ID файла или ссылка «Поделиться»).
+  // Правится без передеплоя, см. docs/GOOGLE_DRIVE_CONFIG.md и src/config/remote.ts.
+  GDRIVE_CONFIG_ID?: string;
 }
 
 export interface JobMessage {
