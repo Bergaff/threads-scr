@@ -1,0 +1,2 @@
+# Windows cmd.exe needs CRLF in .bat files - store them as-is, never convert.
+*.bat -text

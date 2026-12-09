@@ -1,136 +1,130 @@
-# Что создать на Cloudflare (чеклист развёртывания)
+# Запуск Threads Digest только через дашборд Cloudflare
 
-Проект живёт на Клауде минимально: **Worker + D1 + R2 + Queues + Workers AI**.
-Тяжёлое (ffmpeg/прокси) крутится локально (см. `local/`), поэтому Cloudflare платит
-только за лёгкое. Ниже — что создать и какими командами.
+Никаких `wrangler`-команд не нужно. Деплой идёт автоматически из GitHub, а всё
+остальное делается кликами в дашборде и в браузере. Таблицы базы Worker
+создаёт сам, а адрес туннеля ему сообщает ПК.
 
-> Перед началом: `wrangler login` (или уже залогинен). Проект укладывается в **бесплатные
-> лимиты** плана — расчёт в конце файла. Контейнеры и Browser Rendering не используются.
+Проект использует только Worker, D1, R2, Queues и Workers AI. Контейнеров и
+Browser Rendering нет, всё укладывается в бесплатные лимиты (таблица в конце).
 
-## 1. D1 — база (раздел 13 ТЗ)
-База уже создана, `database_id` прописан в `wrangler.toml` (`21e58e47-3387-45a5-a846-5345d1852033`).
-Осталось накатить миграцию (схема из `src/db/migrations/`):
-```bash
-wrangler d1 migrations apply threads-digest --remote
+---
+
+## Шаг 1. Создать R2-бакет и очередь (до следующего автодеплоя)
+Без них автодеплой упадёт с ошибкой «bucket/queue not found».
+
+1. **R2:** дашборд → **Storage & Databases → R2 Object Storage → Create bucket**
+   → имя **`threads-digest-media`** → Create.
+2. **Queue:** дашборд → **Storage & Databases → Queues → Create queue**
+   → имя **`threads-digest-jobs`** → Create.
+
+D1-база `threads-digest` уже создана, её ID прописан в `wrangler.toml`. Её трогать
+не нужно: таблицы Worker создаст сам при первом запуске.
+
+## Шаг 2. Убедиться, что автодеплой прошёл
+**Workers & Pages → threads-digest → Deployments**: последний деплой зелёный.
+- Деплой берётся из той ветки GitHub, которая указана в **Settings → Builds**
+  (обычно `main`). Изменения из рабочей ветки попадут на Cloudflare после слияния в неё.
+- Имя Worker'а в дашборде должно совпадать с `name = "threads-digest"` в `wrangler.toml`.
+
+Если деплой красный, открой его лог. Почти всегда причина в том, что не создан бакет
+или очередь из шага 1.
+
+## Шаг 3. Адрес Worker'а
+**Workers & Pages → threads-digest → Settings → Domains & Routes**: включи `workers.dev`
+и скопируй адрес вида `https://threads-digest.<subdomain>.workers.dev`.
+Дальше в тексте он называется **WORKER_URL**.
+
+## Шаг 4. Секреты
+**Workers & Pages → threads-digest → Settings → Variables and Secrets → + Add**.
+Для каждого значения выбирай **Type: Secret**, затем жми **Deploy**.
+Секреты переживают автодеплои, а в `wrangler.toml` стоит `keep_vars = true`.
+
+Для старта хватит этих четырёх:
+
+| Имя | Что вписать |
+|---|---|
+| `ADMIN_API_KEY` | Любая длинная случайная строка, 30+ символов, например из генератора паролей. Это ключ к странице `/setup`, админке и локальному сервису. |
+| `TELEGRAM_EDITOR_BOT_TOKEN` | Токен бота от @BotFather (`/newbot`) |
+| `ADMIN_IDS` | Твой Telegram ID (узнать у @userinfobot). Несколько ID — через запятую. |
+| `GDRIVE_CONFIG_ID` | Ссылка на конфиг в Google Drive, см. шаг 6. Можно добавить позже. |
+
+Добавить потом, когда дойдёт дело:
+
+| Имя | Зачем |
+|---|---|
+| `TELEGRAM_CHANNEL_BOT_TOKEN` | Бот, который публикует в каналы. Можно тот же токен. |
+| `TG_CHANNEL_RU`, `TG_CHANNEL_EN` | `chat_id` каналов, например `-1001234567890`. Бота нужно сделать админом канала. |
+| `YOUTUBE_OAUTH_TOKEN_RU/EN` | Загрузка Shorts |
+| `COOKIE_ENCRYPTION_KEY` | Шифрование cookies аккаунтов-сборщиков |
+
+`VIDEO_RENDERER_URL` и `PROXY_GATEWAY_URL` **больше не нужны**: ПК сам сообщает Worker'у
+адрес туннеля (шаг 7).
+
+## Шаг 5. Открыть страницу проверки, она же настройка
+Открой в браузере:
 ```
-
-## 2. R2 — медиа (карточки, ролики, аудио)
-```bash
-wrangler r2 bucket create threads-digest-media
+https://threads-digest.<subdomain>.workers.dev/setup?key=<ADMIN_API_KEY>
 ```
-Также создай **R2 API-токен** для локального рендерера:
-Dashboard → R2 → Manage R2 API Tokens → Create API token (права Read/Write на этот бакет).
-Полученные `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` впиши в `local/.env`
-(либо через `wrangler secret put`, тогда Worker сам передаст их в `/render`).
+Страница сама:
+- создаёт таблицы D1, если их нет;
+- подключает webhook Telegram-бота (защищённый секретом);
+- показывает ✅/⚠️/❌ по каждому пункту: база, R2, очередь, секреты, конфиг с Drive, ПК, бот.
 
-## 3. Queues — очередь задач планировщика
-```bash
-wrangler queues create threads-digest-jobs
-```
-Producer- и consumer-биндинги (`JOBS`) прописаны в `wrangler.toml`, создадутся при деплое.
+Открывать её можно сколько угодно раз, повторный запуск ничего не ломает. После этого
+напиши боту `/config`: он должен ответить.
 
-## 4. Workers AI
-Ничего создавать не надо — биндинг `AI` включается директивой `[ai]` в `wrangler.toml`.
-Доступно в рамках плана (бесплатная квота нейронов).
+## Шаг 6. Конфиг в Google Drive (правка настроек без деплоя)
+1. Скачай `config/default.json` из репозитория на GitHub (кнопка **Download raw file**)
+   и загрузи его на Google Drive.
+2. На файле: **Поделиться → Все, у кого есть ссылка → Читатель**, затем скопируй ссылку.
+3. Добавь секрет `GDRIVE_CONFIG_ID` с этой ссылкой (шаг 4).
+4. Отправь боту `/reload_config`. Бот покажет, что конфиг подхватился.
 
-## 5. Worker + Cron-триггеры
-```bash
-wrangler deploy
-```
-Создаёт Worker `threads-digest`, биндинги (D1/R2/AI/Queues) и Cron-триггеры
-(`*/5 * * * *` и `0 6 * * *` из `wrangler.toml`). Worker получит адрес
-`https://threads-digest.<твой-subdomain>.workers.dev` (subdomain виден после `wrangler deploy`
-или `wrangler subdomain`); он нужен для webhook Telegram и админки.
+Дальше правишь файл на Drive. Новую версию загружай через **«Управление версиями →
+Загрузить новую версию»**, тогда ссылка не меняется. Worker перечитывает файл раз в
+10 минут, а по `/reload_config` — сразу. Подробно: `docs/GOOGLE_DRIVE_CONFIG.md`.
 
-## 6. Секреты — массово одним файлом (`wrangler secret bulk`)
-Вместо поштучных `wrangler secret put` заполни один JSON и залей всё сразу.
+## Шаг 7. ПК: рендер роликов, озвучка, прокси
+1. **R2-ключи для ПК:** дашборд → **R2 → Manage API tokens → Create API token** →
+   права **Object Read & Write** на бакет `threads-digest-media`. Скопируй
+   Access Key ID, Secret Access Key и Account ID: они показываются один раз.
+2. Положи папку `local/` на ПК. Рядом с `server.js` положи `cloudflared.exe`
+   (файл `cloudflared-windows-amd64.exe` со страницы
+   https://github.com/cloudflare/cloudflared/releases, переименовать в `cloudflared.exe`).
+   Нужны также Node.js 20+ и ffmpeg.
+3. Запусти `install.bat` (один раз), затем `run-all.bat`. При первом запуске откроется
+   Блокнот с файлом `.env`. Впиши в него:
+   - `WORKER_URL` — адрес из шага 3;
+   - `ADMIN_API_KEY` — тот же, что в секретах Worker'а;
+   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` — из п.1.
+4. Сохрани файл и снова запусти `run-all.bat`. Сервис поднимет туннель и сам сообщит его
+   адрес Worker'у. После каждого перезапуска адрес меняется и снова сообщается
+   автоматически. Окно держи открытым.
+5. Обнови страницу `/setup`: пункт «Локальный сервис на ПК» должен стать ✅.
 
-1. Скопируй шаблон и заполни значения (реальный файл называй `secrets.json`, он в `.gitignore`):
-   ```bash
-   cp secrets.example.json secrets.json
-   # открой secrets.json, впиши токены; VIDEO_RENDERER_URL и PROXY_GATEWAY_URL —
-   # туда позже вставь URL туннеля (см. шаг 7)
-   ```
-2. Залей все секреты одной командой:
-   ```bash
-   wrangler secret bulk secrets.json
-   ```
-   (Команда обновляет/создаёт все ключи из файла разом.)
+## Шаг 8 (по желанию). Cloudflare Access перед админкой
+Zero Trust → Access → Applications → закрыть `/admin/*` и `/setup` входом по почте.
 
-Список ключей в `secrets.example.json`:
-`TELEGRAM_EDITOR_BOT_TOKEN`, `TELEGRAM_CHANNEL_BOT_TOKEN`, `TG_CHANNEL_RU`, `TG_CHANNEL_EN`,
-`ADMIN_IDS`, `ADMIN_API_KEY`, `COOKIE_ENCRYPTION_KEY`, `YOUTUBE_OAUTH_TOKEN_RU`,
-`YOUTUBE_OAUTH_TOKEN_EN`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
-`VIDEO_RENDERER_URL`, `PROXY_GATEWAY_URL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
-`GDRIVE_CONFIG_ID` (ссылка на рабочий конфиг в Google Drive, см. шаг 9).
+---
 
-Переменные `ENVIRONMENT`, `SITE_URL`, `BOT_USERNAME`, `LLM_PROVIDER`, `LLM_MODEL`,
-`TTS_PROVIDER`, `R2_BUCKET` уже заданы в `[vars]` `wrangler.toml` — их менять не надо.
-
-## 7. Туннель к локальному сервису (VIDEO_RENDERER_URL / PROXY_GATEWAY_URL)
-Локальный сервис (`local/`) доступен Worker'у только через туннель. URL туннеля
-меняется при каждом перезапуске.
-
-1. На ПК запусти `local/run-all.bat` — в окне туннеля появится `https://****.trycloudflare.com`.
-2. Впиши этот URL в `VIDEO_RENDERER_URL` и `PROXY_GATEWAY_URL` файла `secrets.json`
-   (на Клауде) и обнови секреты:
-   ```bash
-   wrangler secret bulk secrets.json
-   ```
-Сам туннель поднимается на ПК через `local/run-all.bat` (или `tunnel.bat`).
-
-## 8. Telegram-бот (редактор + публикация)
-1. @BotFather → `/newbot` → получи токен → вставь в `TELEGRAM_EDITOR_BOT_TOKEN`
-   (и `TELEGRAM_CHANNEL_BOT_TOKEN`, если публикует тот же бот).
-2. Добавь бота в каналы и сделай админом. `TG_CHANNEL_RU`/`TG_CHANNEL_EN` — `chat_id` каналов
-   (со знаком минус, напр. `-1001234567890`).
-3. Укажи webhook (замени URL на свой):
-```bash
-curl -F "url=https://threads-digest.<subdomain>.workers.dev/webhook/telegram" \
-     https://api.telegram.org/bot<TELEGRAM_EDITOR_BOT_TOKEN>/setWebhook
-```
-
-## 9. Рабочий конфиг в Google Drive (правка без передеплоя)
-1. Загрузи `config/default.json` на Google Drive (или только изменённые ключи).
-2. Поделиться → «Все, у кого есть ссылка» → Читатель → скопируй ссылку.
-3. Впиши ссылку в `GDRIVE_CONFIG_ID` в `secrets.json` → `wrangler secret bulk secrets.json`.
-4. В боте-редакторе: `/reload_config` — бот покажет, что конфиг подхватился.
-
-Дальше правишь файл на Drive — Worker перечитывает его раз в 10 минут (или сразу по
-`/reload_config`). Битый JSON или недоступный Drive не роняют работу: остаётся последняя
-удачная версия. Подробно: `docs/GOOGLE_DRIVE_CONFIG.md`.
-
-## 10. (Опционально) Cloudflare Access перед админкой
-`/admin/*` защищён `X-Admin-Key`, но лучше навесить Cloudflare Access (Zero Trust) —
-это отсекёт лишний трафик до Worker'а.
-
-## Итог: что создано на Клауде
-- ✅ Worker `threads-digest` (+ 2 cron-триггера)
-- ✅ D1 `threads-digest` (с миграцией)
-- ✅ R2 `threads-digest-media` (+ API-токен для локального рендерера)
-- ✅ Queue `threads-digest-jobs`
-- ✅ Workers AI (биндинг `AI`)
-- ✅ Секреты (список выше) + 2 URL туннеля
-- ✅ Telegram-бот + webhook
-- ✅ Рабочий конфиг на Google Drive (`GDRIVE_CONFIG_ID`)
+## Итог
+- ✅ R2 `threads-digest-media` и очередь `threads-digest-jobs`, созданы в дашборде
+- ✅ Worker деплоится автоматически из GitHub, D1 уже есть, таблицы создаются сами
+- ✅ 3–4 секрета в Variables and Secrets
+- ✅ `/setup` открыт: таблицы и webhook бота на месте
+- ✅ Конфиг на Google Drive
+- ✅ ПК запущен через `run-all.bat` и сам на связи с Worker'ом
 
 ## Бесплатные лимиты: сколько тратит проект
-Ничего платного не используется: **нет Containers, нет Browser Rendering** (они и дают
-текущий перерасход по другим проектам). Оценка в месяц при 2 аккаунтах-сборщиках:
+Ничего платного не используется: **нет Containers и нет Browser Rendering**, а именно они
+дают текущий перерасход по другим проектам. Оценка в месяц при 2 аккаунтах-сборщиках:
 
-| Ресурс | Расход Threads Digest | Включено в план | Доплата |
+| Ресурс | Расход Threads Digest | Входит в план | Доплата |
 |---|---|---|---|
-| Workers запросы (cron + очередь + webhook) | ~0.1 млн | 10 млн | $0 |
-| Queues операции (≤50 задач за cron, лимит страниц 400/акк/сутки) | ~0.1–0.2 млн | 1 млн | $0 |
-| D1 записи (посты, замеры, `app_config`) | ~1–3 млн | 50 млн | $0 |
-| D1 чтения | ~5–10 млн | 25 млрд | $0 |
-| R2 хранение (карточки + ролики, 30 дней) | ~1–3 ГБ | 10 ГБ | $0 |
-| R2 операции A/B | десятки тысяч | 1 млн / 10 млн | $0 |
+| Запросы к Worker (cron + очередь + webhook + пинги ПК) | ~0.1 млн | 10 млн | $0 |
+| Операции Queues (≤50 задач за cron, 400 страниц/акк/сутки) | ~0.1–0.2 млн | 1 млн | $0 |
+| Записи D1 (посты, замеры, служебные строки) | ~1–3 млн | 50 млн | $0 |
+| Хранилище R2 (карточки + ролики, 30 дней) | ~1–3 ГБ | 10 ГБ | $0 |
 | Workers AI | ~5 постов/сутки | 10 тыс. нейронов/сутки | $0 |
-| Google Drive (конфиг) | ≤144 скачиваний/сутки | subrequest — бесплатно | $0 |
+| Google Drive (конфиг) | ≤144 скачиваний/сутки | бесплатно | $0 |
 | Containers / Browser Rendering | **0** | — | $0 |
-
-Защиты от случайного роста: максимум 50 задач за один cron, лента и поиск ставятся
-только по интервалам из конфига (состояние в `app_config.scheduler_state`), бюджет страниц
-на аккаунт (`collector.dailyPageBudgetPerAccount`). Всё тяжёлое (ffmpeg, Piper TTS, прокси)
-работает на твоём ПК.

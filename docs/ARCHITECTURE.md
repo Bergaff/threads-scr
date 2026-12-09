@@ -36,7 +36,7 @@ Workers `fetch` не умеет ходить через прокси. Решен
 
 ### 2. ffmpeg / монтаж Shorts (7.6)
 В Workers нет ffmpeg и долгих CPU-задач. Решение — **локальный рендерер**
-(`VIDEO_RENDERER_URL` → `local/server.js` на ПК пользователя): ffmpeg + Piper TTS
+(адрес туннеля ПК регистрирует сам через `POST /local/register` → `local/server.js` на ПК пользователя): ffmpeg + Piper TTS
 (офлайн, без API-оплат). Worker кладёт SVG-карточку, фон и музыку в R2, шлёт `POST /render`
 с сегментами сценария → локальный сервис собирает mp4 + karaoke-субтитры + loudnorm −14 LUFS
 и кладёт результат обратно в R2.
@@ -76,7 +76,7 @@ YouTube Analytics API — обычный OAuth + fetch, можно делать 
 
 ## Безопасность (раздел 15)
 
-- Секреты — только `wrangler secret put` / `.dev.vars`, никогда в git.
+- Секреты — только Variables and Secrets в дашборде (или `wrangler secret`) / `.dev.vars`, никогда в git.
 - Cookies аккаунтов хранятся в D1; шифрование — на уровне приложения
   (ключ `COOKIE_ENCRYPTION_KEY`) или через Cloudflare Secrets Store.
 - Админка — `X-Admin-Key` + Cloudflare Access + Rate Limiting.

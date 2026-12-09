@@ -17,7 +17,13 @@
 - **Workers AI** — нейросеть по умолчанию (или OpenAI-совместимый API)
 - Внешний рендерер с ffmpeg — только для сборки Shorts (в Workers его нет)
 
-## Быстрый старт
+## Быстрый старт — только дашборд Cloudflare
+
+Без консоли и `wrangler`: деплой автоматический из GitHub, таблицы D1 Worker создаёт сам,
+webhook бота и проверка всего — на странице `/setup?key=<ADMIN_API_KEY>`.
+Пошагово: **[docs/CLOUD_SETUP.md](docs/CLOUD_SETUP.md)**.
+
+## Для разработчика (CLI)
 
 ```bash
 npm install
@@ -52,6 +58,8 @@ npm run typecheck
 | GET | `/admin/top?lang=ru` | Топ кандидатов по `score` |
 | GET | `/admin/config` | Действующий конфиг (Google Drive поверх `config/default.json`) |
 | POST | `/admin/config/reload` | Перечитать конфиг с Google Drive сейчас |
+| GET | `/setup?key=…` | Проверка/настройка из браузера: таблицы D1, webhook бота, статус ПК |
+| POST | `/local/register` | ПК сообщает адрес своего туннеля (X-Admin-Key) |
 | GET | `/media/*` | Карточки и ассеты из R2 |
 
 Админка требует заголовок `X-Admin-Key: <ADMIN_API_KEY>`.

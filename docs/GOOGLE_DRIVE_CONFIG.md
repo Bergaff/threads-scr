@@ -16,17 +16,14 @@ JSON-файле на Google Drive. Правишь файл → через ≤10 
    Без этого Drive отдаёт страницу входа, и бот покажет ошибку
    «Drive вернул HTML-страницу вместо файла».
 3. Скопируй ссылку (вида `https://drive.google.com/file/d/1AbC.../view?usp=sharing`)
-   и добавь её в `secrets.json` ключом `GDRIVE_CONFIG_ID` (подходит и голый ID,
-   и полная ссылка), затем:
-   ```bash
-   wrangler secret bulk secrets.json
-   ```
-   или одной командой: `wrangler secret put GDRIVE_CONFIG_ID`.
+   и добавь секрет в дашборде: **Workers & Pages → threads-digest → Settings →
+   Variables and Secrets → + Add → Type: Secret**, имя `GDRIVE_CONFIG_ID`, значение — ссылка
+   (подходит и голый ID) → **Deploy**.
 4. В боте-редакторе отправь `/reload_config` — бот ответит, откуда взят конфиг,
    сколько авторов/ключевых слов прочитано и нет ли ошибок.
 
 > Ссылку на файл знает только Worker (она в секретах). Не клади в этот JSON
-> токены и пароли — для них есть `wrangler secret`.
+> токены и пароли — для них есть секреты Worker'а в дашборде.
 
 ### Если удобнее Google Документ
 Можно вставить JSON в Google Документ и указать ссылку `https://docs.google.com/document/d/.../edit`.

@@ -21,6 +21,7 @@ import { publishToTelegram } from "../publish/telegram.js";
 import { buildYoutubeMeta } from "../publish/youtube.js";
 import { buildRenderRequest } from "../lib/containerApi.js";
 import { getConfig } from "../config/remote.js";
+import { localServiceBase } from "../lib/localService.js";
 
 async function loadAccount(env: Env, accountId?: string): Promise<CollectorAccount | null> {
   const row = accountId
@@ -67,7 +68,8 @@ async function collect(env: Env, account: CollectorAccount, url: string, source:
     // Прокси — через локальный HTTP-шлюз на ПК пользователя (PROXY_GATEWAY_URL).
     // Контейнер для прокси НЕ используется: cron каждые 5 мин его бы не давал заснуть → круглосуточный биллинг.
     const { json, body } = await collectorFetch(account, url, {
-      gatewayUrl: env.PROXY_GATEWAY_URL || undefined,
+      gatewayUrl: (await localServiceBase(env, "proxy")) ?? undefined,
+      gatewayKey: env.ADMIN_API_KEY,
       proxyUrl: account.proxy,
     });
     const payload = json ?? body;
@@ -284,17 +286,18 @@ async function renderShorts(env: Env, contentId: string): Promise<void> {
   const backgroundKey = `assets/backgrounds/bg-${day % 10}.mp4`;
   const musicKey = `assets/music/track-${day % 10}.mp3`;
 
-  // Рендер Шортс — на локальной машине пользователя (VIDEO_RENDERER_URL, см. local/),
+  // Рендер Шортс — на локальной машине пользователя (адрес туннеля регистрирует сам ПК, см. local/),
   // НЕ в Cloudflare-контейнере: тяжёлый ffmpeg остаётся вне общего бюджета аккаунта.
   // Сервис читает карточку/аудио из R2 и кладёт готовый mp4 обратно в R2.
-  if (env.VIDEO_RENDERER_URL) {
+  const rendererBase = await localServiceBase(env, "render");
+  if (rendererBase) {
     try {
       const r2 = env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY
         ? { accountId: env.R2_ACCOUNT_ID, bucket: env.R2_BUCKET ?? "threads-digest-media", accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY }
         : undefined;
-      const res = await fetch(env.VIDEO_RENDERER_URL, {
+      const res = await fetch(`${rendererBase}/render`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Local-Key": env.ADMIN_API_KEY ?? "" },
         body: JSON.stringify(buildRenderRequest({ contentId, segments: script.segments, cardKey, backgroundKey, musicKey, lang, r2 })),
       });
       const data = (await res.json().catch(() => ({}))) as { videoKey?: string; previewKey?: string; durationSec?: number };

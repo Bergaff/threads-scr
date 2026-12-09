@@ -10,7 +10,7 @@ Queues, Workers AI. Причина: бюджет контейнеров акка
 
 | Задача (ТЗ)            | Где живёт                                  | Как |
 |------------------------|--------------------------------------------|-----|
-| монтаж Shorts (ffmpeg) | **Локально на ПК** (`local/server.js`)      | `VIDEO_RENDERER_URL` (туннель) |
+| монтаж Shorts (ffmpeg) | **Локально на ПК** (`local/server.js`)      | туннель, адрес регистрирует сам ПК |
 | TTS (Piper)            | там же (офлайн, без API-оплат)             | `POST /tts` |
 | прокси сборщика        | **Локально на ПК** (`local/server.js`)      | `PROXY_GATEWAY_URL` → `GET /fetch` |
 | всё остальное          | Worker + D1 + R2 + Queues + Workers AI     | — |

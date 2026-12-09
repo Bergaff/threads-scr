@@ -1,27 +1,40 @@
 @echo off
 cd /d "%~dp0"
 
-set "CF_EXE=cloudflared"
-if exist cloudflared.exe set "CF_EXE=cloudflared.exe"
-where cloudflared >nul 2>nul || if not exist cloudflared.exe (
-  echo ERROR: cloudflared not found. Put cloudflared.exe in this folder, or install it to PATH.
-  echo Download: https://github.com/cloudflare/cloudflared/releases
-  pause && exit /b 1
+set "CF_OK=0"
+if exist cloudflared.exe set "CF_OK=1"
+where cloudflared >nul 2>nul && set "CF_OK=1"
+if "%CF_OK%"=="0" (
+  echo ERROR: cloudflared not found. Put cloudflared.exe in this folder.
+  echo Download cloudflared-windows-amd64.exe from https://github.com/cloudflare/cloudflared/releases
+  echo and rename it to cloudflared.exe
+  pause
+  exit /b 1
 )
 
 if not exist node_modules (
   echo node_modules not found, running npm install...
   call npm install
-  if errorlevel 1 (echo ERROR during npm install && pause && exit /b 1)
+  if errorlevel 1 goto npmfail
 )
 
-start "Threads-Digest Server" cmd /k "node server.js"
-start "Threads-Digest Tunnel" cmd /k "%CF_EXE% tunnel --url http://localhost:8080"
+if not exist .env (
+  copy .env.example .env >nul
+  echo Created local\.env - open it in Notepad and fill WORKER_URL, ADMIN_API_KEY and R2 keys.
+  echo Then run this file again.
+  notepad .env
+  pause
+  exit /b 0
+)
 
+echo Starting Threads Digest local service + tunnel. Keep this window open.
+echo The tunnel address is sent to the Worker automatically.
 echo.
-echo Two windows started: server (port 8080) and tunnel.
-echo 1) Copy the tunnel URL from the tunnel window, e.g. https://XXXX.trycloudflare.com
-echo 2) On Cloudflare, set it in secrets.json then run: wrangler secret bulk secrets.json
-echo    Put that URL into VIDEO_RENDERER_URL and PROXY_GATEWAY_URL.
-echo    The tunnel URL changes on every restart, so repeat step 2 after restarting.
+node server.js
 pause
+exit /b 0
+
+:npmfail
+echo ERROR during npm install
+pause
+exit /b 1

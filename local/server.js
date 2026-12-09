@@ -281,7 +281,7 @@ async function handleFetch(req, target, incomingHeaders) {
   const proxyUrl = incomingHeaders["x-proxy-url"];
   const forward = {};
   for (const [k, v] of Object.entries(incomingHeaders)) {
-    if (["x-proxy-url", "host", "content-length", "connection"].includes(k)) continue;
+    if (["x-proxy-url", "x-local-key", "host", "content-length", "connection"].includes(k)) continue;
     forward[k] = v;
   }
   const dispatcher = proxyUrl ? new ProxyAgent(proxyUrl) : undefined;
@@ -296,11 +296,85 @@ async function handleFetch(req, target, incomingHeaders) {
   return { status: res.status, body };
 }
 
+// ── Связь с Worker'ом: ключ, туннель, регистрация адреса ───────────────────
+// ADMIN_API_KEY — тот же, что в секретах Worker'а. Им Worker подписывает запросы
+// к ПК (заголовок X-Local-Key), а ПК — регистрацию своего адреса в Worker'е.
+const ADMIN_API_KEY = (process.env.ADMIN_API_KEY ?? "").trim();
+const WORKER_URL = (process.env.WORKER_URL ?? "").trim().replace(/\/+$/, "");
+const AUTO_TUNNEL = (process.env.AUTO_TUNNEL ?? "1") !== "0";
+let tunnelUrl = (process.env.PUBLIC_URL ?? "").trim().replace(/\/+$/, "") || null;
+
+function authorized(req) {
+  if (!ADMIN_API_KEY) return true; // ключ не задан — режим разработки (в логе предупреждение)
+  return req.headers["x-local-key"] === ADMIN_API_KEY;
+}
+
+function findCloudflared() {
+  const local = path.join(__dirname, process.platform === "win32" ? "cloudflared.exe" : "cloudflared");
+  return existsSync(local) ? local : "cloudflared";
+}
+
+/** Поднять бесплатный туннель cloudflared и вытащить из его лога адрес *.trycloudflare.com. */
+function startTunnel() {
+  const bin = findCloudflared();
+  console.log(`[tunnel] starting ${bin} ...`);
+  const child = spawn(bin, ["tunnel", "--no-autoupdate", "--url", `http://localhost:${PORT}`], { windowsHide: true });
+  const onData = (buf) => {
+    const m = String(buf).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+    if (m && m[0] !== tunnelUrl) {
+      tunnelUrl = m[0];
+      console.log(`[tunnel] public URL: ${tunnelUrl}`);
+      registerWithWorker().catch(() => {});
+    }
+  };
+  child.stdout.on("data", onData);
+  child.stderr.on("data", onData);
+  child.on("error", (err) => {
+    console.error(`[tunnel] cannot start cloudflared: ${err.message}`);
+    console.error("[tunnel] put cloudflared.exe next to server.js: https://github.com/cloudflare/cloudflared/releases");
+  });
+  child.on("exit", (code) => {
+    console.error(`[tunnel] cloudflared exited with code ${code}, restarting in 15s`);
+    tunnelUrl = null;
+    setTimeout(startTunnel, 15_000);
+  });
+  const stop = () => { try { child.kill(); } catch {} };
+  process.once("exit", stop);
+  process.once("SIGINT", () => { stop(); process.exit(0); });
+}
+
+/** Сообщить Worker'у текущий адрес туннеля (и заодно «я на связи»). */
+async function registerWithWorker() {
+  if (!tunnelUrl) return;
+  if (!WORKER_URL || !ADMIN_API_KEY) {
+    console.log(`[register] WORKER_URL / ADMIN_API_KEY not set in local/.env - set VIDEO_RENDERER_URL and PROXY_GATEWAY_URL on Cloudflare to ${tunnelUrl} manually`);
+    return;
+  }
+  try {
+    const res = await undiciFetch(`${WORKER_URL}/local/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Key": ADMIN_API_KEY },
+      body: JSON.stringify({ url: tunnelUrl, version: "local-0.2" }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      if (data.changed) console.log(`[register] Worker now uses ${tunnelUrl}`);
+    } else {
+      console.error(`[register] Worker answered HTTP ${res.status}: ${data.error ?? ""} - check WORKER_URL and ADMIN_API_KEY in local/.env`);
+    }
+  } catch (err) {
+    console.error(`[register] cannot reach ${WORKER_URL}: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
 // ── HTTP ────────────────────────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://localhost:${PORT}`);
     if (req.method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true, service: "threads-digest-local", platform: process.platform });
+    // Всё, кроме /health, — только с ключом: адрес туннеля публичный, без ключа /fetch был бы открытым прокси.
+    if (!authorized(req)) return json(res, 401, { error: "unauthorized: X-Local-Key must equal ADMIN_API_KEY" });
     if (req.method === "POST" && url.pathname === "/render") return json(res, 200, await handleRender(await readJsonBody(req)));
     if (req.method === "POST" && url.pathname === "/tts") return json(res, 200, await handleTts(await readJsonBody(req)));
     if ((req.method === "GET" || req.method === "POST") && url.pathname === "/fetch") {
@@ -321,5 +395,9 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`threads-digest-local listening on ${PORT} (ffmpeg + Piper + proxy), platform=${process.platform}`);
-  console.log(`Expose it to Cloudflare: cloudflared tunnel --url http://localhost:${PORT}`);
+  if (!ADMIN_API_KEY) console.warn("WARNING: ADMIN_API_KEY is empty in local/.env - service is open to anyone who knows the tunnel URL");
+  if (AUTO_TUNNEL && !tunnelUrl) startTunnel();
+  else if (tunnelUrl) registerWithWorker();
+  // Heartbeat: раз в 10 минут напоминаем Worker'у адрес (переживает перезапуск туннеля/сброс D1).
+  setInterval(() => registerWithWorker().catch(() => {}), 10 * 60_000).unref();
 });

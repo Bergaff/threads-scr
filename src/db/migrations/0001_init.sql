@@ -1,5 +1,5 @@
 -- Threads Digest — D1 (SQLite) схема, раздел 13 ТЗ + служебные таблицы.
-PRAGMA journal_mode = WAL;
+-- PRAGMA journal_mode не задаём: D1 управляет журналом сам и запрещает эту команду.
 
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY,

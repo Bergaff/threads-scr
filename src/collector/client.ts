@@ -52,6 +52,8 @@ export interface FetchOptions {
   gatewayUrl?: string;
   /** Per-account прокси (http://user:pass@host:port) — передаётся локальному шлюзу заголовком X-Proxy-Url. */
   proxyUrl?: string;
+  /** Ключ локального сервиса (= ADMIN_API_KEY): без него шлюз на ПК отвечает 401. */
+  gatewayKey?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -73,6 +75,7 @@ export async function collectorFetch(
   // Путь 2: внешний HTTP-шлюз (PROXY_GATEWAY_URL) — локальный сервис на ПК
   // пользователя (см. local/). Прокси per-account передаём заголовком X-Proxy-Url.
   if (opts.proxyUrl) headers["X-Proxy-Url"] = opts.proxyUrl;
+  if (opts.gatewayUrl && opts.gatewayKey) headers["X-Local-Key"] = opts.gatewayKey;
   const target = opts.gatewayUrl
     ? `${opts.gatewayUrl.replace(/\/$/, "")}/fetch?url=${encodeURIComponent(url)}`
     : url;
